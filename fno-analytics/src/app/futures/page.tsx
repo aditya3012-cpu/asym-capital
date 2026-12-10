@@ -4,7 +4,7 @@ import clsx from "clsx";
 import { Bar, BarChart, CartesianGrid, Cell, ResponsiveContainer, Scatter, ScatterChart, Tooltip, XAxis, YAxis, ZAxis, ReferenceLine } from "recharts";
 import { useFutures, useUniverse } from "@/hooks/useData";
 import { useStore } from "@/store/useStore";
-import { Empty, Metric, Panel, Tabs, tooltipStyle } from "@/components/ui";
+import { Empty, Metric, Panel, tooltipStyle } from "@/components/ui";
 import { SourceBadge } from "@/components/Shell";
 import { futuresAnalytics } from "@/lib/analytics/futures";
 import { BUILDUP_COLORS, fmtCompact, fmtNum, fmtPct, signClass } from "@/lib/format";
@@ -47,7 +47,7 @@ export default function FuturesPage() {
     return [...m.values()].map((e) => ({ ...e, price: e.price / e.n, oi: e.oi / e.n })).sort((a, b) => b.price - a.price);
   }, [uni]);
 
-  if (error) return <Empty>Could not load futures: {error}</Empty>;
+  if (error && !ladder) return <Empty>Could not load futures: {error}</Empty>;
 
   const th = (k: SortKey, label: string) => (
     <th className="cursor-pointer hover:text-text" onClick={() => setSort((s) => ({ k, dir: s.k === k ? (s.dir === 1 ? -1 : 1) : -1 }))}>{label}{sort.k === k ? (sort.dir === 1 ? " ▲" : " ▼") : ""}</th>
@@ -88,7 +88,7 @@ export default function FuturesPage() {
             </table>
             {fa.spreads.length > 0 && (
               <div className="text-[12px] text-muted flex gap-4 flex-wrap">
-                Calendar spreads: {fa.spreads.map((s) => <span key={s.pair} className="mono">{s.pair}: <b className="text-text">{fmtNum(s.spread)}</b> ({fmtPct(s.spreadPct, 2)})</span>)}
+                Calendar spreads: {fa.spreads.map((s) => <span key={s.pair} className="mono">{s.pair}: <b className="text-text">{fmtNum(s.spread)}</b> ({fmtPct(s.spreadPct, 2)}{s.fwdCarry !== null ? ` · fwd carry ${fmtPct(s.fwdCarry, 2, false)} p.a.` : ""})</span>)}
               </div>
             )}
           </>

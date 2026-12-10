@@ -13,6 +13,7 @@ export function fmtCompact(n: number | undefined | null, d = 1): string {
   if (n === undefined || n === null || !isFinite(n)) return "–";
   const a = Math.abs(n);
   const s = n < 0 ? "-" : "";
+  if (a >= 1e12) return `${s}${(a / 1e12).toFixed(d)}L Cr`;
   if (a >= 1e7) return `${s}${(a / 1e7).toFixed(d)}Cr`;
   if (a >= 1e5) return `${s}${(a / 1e5).toFixed(d)}L`;
   if (a >= 1e3) return `${s}${(a / 1e3).toFixed(d)}K`;

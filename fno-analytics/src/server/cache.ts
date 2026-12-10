@@ -26,8 +26,17 @@ export function cacheGetStale<T>(key: string): T | undefined {
   return e?.value;
 }
 
+const MAX_ENTRIES = 1000;
+
 export function cacheSet<T>(key: string, value: T, ttlMs: number): void {
+  store.delete(key); // re-insert so Map order tracks recency
   store.set(key, { value, expires: Date.now() + ttlMs, storedAt: Date.now() });
+  // Bound memory: evict the least recently written entries (Map iterates in insertion order).
+  while (store.size > MAX_ENTRIES) {
+    const oldest = store.keys().next().value;
+    if (oldest === undefined) break;
+    store.delete(oldest);
+  }
 }
 
 export function cacheSize(): number {

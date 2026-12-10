@@ -1,11 +1,17 @@
 // Data facade: cache → live NSE → stale cache → sample. Every payload carries `source` and `asOf`.
-import type { BanListSnapshot, Chain, DataSource, FiiDiiSnapshot, FnoUniverse, FuturesLadder, IndicesSnapshot } from "@/lib/types";
+import type { BanListSnapshot, Chain, DataSource, FiiDiiSnapshot, FnoUniverse, FuturesLadder, IndicesSnapshot, TermStructure } from "@/lib/types";
+import { atmIV } from "@/lib/analytics/vol";
+import { maxPain, pcr } from "@/lib/analytics/oi";
+import { constantMaturityIv, realisedVol, termPoint } from "@/lib/analytics/term";
+import { ivRankPercentile } from "@/lib/analytics/vol";
+import { readHistory, recordObservation } from "./history";
 import { enrichChain } from "@/lib/analytics/enrich";
+import { expiryKey } from "@/lib/pricing/black76";
 import { classifyBuildup } from "@/lib/analytics/oi";
 import { cacheGet, cacheGetStale, cacheSet, TTL } from "./cache";
 import { fetchBanList, fetchChain, fetchExpiries, fetchFiiDii, fetchFnoUniverse, fetchFutures, fetchIndices, fetchLotSizes } from "./nse/adapters";
 import { nseLastError } from "./nse/client";
-import { sampleBanList, sampleChain, sampleExpiries, sampleFiiDii, sampleFutures, sampleIndices, sampleUniverse } from "./sample/generate";
+import { sampleBanList, sampleChain, sampleExpiries, sampleFiiDii, sampleFutures, sampleHistory, sampleIndices, sampleUniverse } from "./sample/generate";
 import { setLiveLots } from "./contracts";
 
 const PROVIDER = process.env.DATA_PROVIDER ?? "nse"; // "nse" | "sample"
@@ -60,18 +66,77 @@ export async function getChain(symbol: string, expiry?: string): Promise<Chain> 
     TTL.chain,
     async () => {
       const c = await fetchChain(sym, exp);
-      // attach near futures price if we can get it cheaply
+      // Attach a futures price only when a future expires on the same day as this chain. Using the
+      // near-month future for a weekly chain would put the wrong forward under every IV.
       try {
         const f = await getFutures(sym);
-        const near = f.contracts.find((x) => x.expiry === exp) ?? f.contracts[0];
-        if (near && f.source !== "sample") c.futures = near.ltp;
-      } catch { /* ignore */ }
+        const same = f.contracts.find((x) => expiryKey(x.expiry) === expiryKey(exp));
+        if (same && same.ltp > 0 && f.source !== "sample") c.futures = same.ltp;
+        else delete c.futures;
+      } catch { delete c.futures; }
       return enrichChain(c);
     },
     () => enrichChain(sampleChain(sym, exp)),
   );
+  if (chain.source === "live") {
+    const p = pcr(chain);
+    void recordObservation(sym, {
+      t: Date.now(), spot: chain.spot, expiry: chain.expiry, atmIv: round2(atmIV(chain)),
+      pcr: isFinite(p.oi) ? round2(p.oi) : undefined, ceOI: chain.totals.ceOI, peOI: chain.totals.peOI, maxPain: maxPain(chain.rows).strike,
+    }).catch(() => undefined);
+  }
   // expiries list from the authoritative call
   return { ...chain, expiries: exps.expiries.length ? exps.expiries : chain.expiries };
+}
+
+const TERM_MAX_EXPIRIES = 6;
+
+/** ATM IV, skew and surface for the next few expiries (each chain comes through the cache). */
+export async function getTerm(symbol: string): Promise<TermStructure & { iv30: number }> {
+  const sym = symbol.toUpperCase();
+  const key = `term:${sym}`;
+  const hit = cacheGet<TermStructure & { iv30: number }>(key);
+  if (hit) return hit.value;
+  const exps = (await getExpiries(sym)).expiries.slice(0, TERM_MAX_EXPIRIES);
+  const chains: Chain[] = [];
+  for (const e of exps) {
+    try { chains.push(await getChain(sym, e)); } catch { /* skip an expiry that fails */ }
+  }
+  if (!chains.length) throw new Error("no chains");
+  const now = new Date();
+  const points = chains.map((c) => termPoint(c, now)).filter((p) => p.days > 0 && isFinite(p.atmIv));
+  const source: DataSource = chains.some((c) => c.source === "sample") ? "sample" : chains.every((c) => c.source === "live") ? "live" : "cache";
+  const iv30 = constantMaturityIv(points, 30);
+  const out = { symbol: sym, spot: chains[0].spot, asOf: now.toISOString(), source, points, iv30: round2(iv30) };
+  if (source === "live" && isFinite(iv30)) void recordObservation(sym, { t: now.getTime(), spot: chains[0].spot, atmIv30: iv30 }).catch(() => undefined);
+  cacheSet(key, out, TTL.chain);
+  return out;
+}
+
+/** Stored history with IV rank/percentile and realised vol. Sample mode returns a synthetic year. */
+export async function getHistory(symbol: string) {
+  const sym = symbol.toUpperCase();
+  const term = await getTerm(sym).catch(() => undefined);
+  const stored = term?.source === "sample" || FORCE_SAMPLE ? sampleHistory(sym) : await readHistory(sym);
+  const source: DataSource = term?.source === "sample" || FORCE_SAMPLE ? "sample" : "live";
+  const current = term?.iv30 ?? NaN;
+  const ivs = stored.daily.map((d) => d.atmIv);
+  const closes = stored.daily.map((d) => d.spot);
+  const lastYear = ivs.slice(-252);
+  return {
+    symbol: sym,
+    source,
+    asOf: new Date().toISOString(),
+    iv30: current,
+    ivStats: ivRankPercentile(current, lastYear),
+    realised: { rv10: round2(realisedVol(closes.slice(-11))), rv20: round2(realisedVol(closes.slice(-21))), rv60: round2(realisedVol(closes.slice(-61))) },
+    daily: stored.daily,
+    intraday: stored.intraday,
+  };
+}
+
+function round2(x: number) {
+  return isFinite(x) ? Math.round(x * 100) / 100 : NaN;
 }
 
 export async function getFutures(symbol: string): Promise<FuturesLadder> {

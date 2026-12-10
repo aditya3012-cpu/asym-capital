@@ -7,6 +7,8 @@ import { DEFAULT_LOTS, INDEX_SYMBOLS, SECTORS, generateExpiries, lotSizeFor } fr
 import { sumTotals } from "../nse/adapters";
 
 const RATE = 0.065;
+/** Index/stock cost of carry: risk-free rate less an average dividend yield (~1.2%). */
+const CARRY = RATE - 0.012;
 
 const BASE_LEVELS: Record<string, { spot: number; iv: number; step: number }> = {
   NIFTY: { spot: 26480, iv: 12.5, step: 50 },
@@ -91,7 +93,12 @@ function sampleSpot(symbol: string, now = new Date()) {
 }
 
 export function sampleExpiries(symbol: string, now = new Date()) {
-  return generateExpiries(symbol, now, INDEX_SYMBOLS.includes(symbol) && symbol === "NIFTY" ? 6 : 3);
+  return generateExpiries(symbol, now, symbol === "NIFTY" ? 6 : 3);
+}
+
+/** Futures expiries: the last Tuesday of the next three months (index and stock futures alike). */
+export function futuresExpiries(symbol: string, now = new Date()) {
+  return generateExpiries(symbol.toUpperCase() === "NIFTY" ? "BANKNIFTY" : symbol, now, 3);
 }
 
 export function sampleChain(symbol: string, expiry?: string, now = new Date()): Chain {
@@ -101,10 +108,11 @@ export function sampleChain(symbol: string, expiry?: string, now = new Date()): 
   const expiries = sampleExpiries(sym, now);
   const exp = expiry && expiries.includes(expiry) ? expiry : expiries[0];
   const T = Math.max(yearsToExpiry(exp, now), 1 / 365 / 24);
-  const F = spot * Math.exp(RATE * T);
+  const F = spot * Math.exp(CARRY * T);
   const step = base.step;
   const atm = Math.round(F / step) * step;
-  const nStrikes = isIndex ? 24 : 12;
+  const nStrikes = isIndex ? 40 : 15;
+  const lot = lotSizeFor(sym) || 1;
   const r = rng(hash(sym + exp + dayKey(now)));
   const rr = rng(hash(sym + exp + bucketKey(now, 3)));
   const atmIv = base.iv * (1 + (r() - 0.5) * 0.15) * (T < 7 / 365 ? 1.1 : 1);
@@ -121,13 +129,14 @@ export function sampleChain(symbol: string, expiry?: string, now = new Date()): 
     const dist = Math.abs(i);
     const round = K % (step * 10) === 0 ? 1.8 : K % (step * 5) === 0 ? 1.3 : 1;
     const shape = Math.exp(-(dist * dist) / (2 * 7 * 7));
-    const ceOI = Math.round((isIndex ? 2.4e6 : 1.2e5) * shape * round * (i >= 0 ? 1.4 : 0.5) * (0.6 + 0.8 * r()));
-    const peOI = Math.round((isIndex ? 2.6e6 : 1.3e5) * shape * round * (i <= 0 ? 1.4 : 0.5) * (0.6 + 0.8 * r()));
+    // Option OI is in contracts (lots), as NSE's option chain reports it; analytics multiply by the lot size.
+    const ceOI = Math.round(((isIndex ? 2.4e6 : 1.2e5) / lot) * shape * round * (i >= 0 ? 1.4 : 0.5) * (0.6 + 0.8 * r()));
+    const peOI = Math.round(((isIndex ? 2.6e6 : 1.3e5) / lot) * shape * round * (i <= 0 ? 1.4 : 0.5) * (0.6 + 0.8 * r()));
     const ceChg = Math.round(ceOI * ((rr() - 0.45) * 0.25));
     const peChg = Math.round(peOI * ((rr() - 0.4) * 0.25));
     const ceMove = (rr() - 0.5) * 0.3 * ce + (spot - base.spot) * 0.5 * Math.max(0, 1 - Math.abs(m));
     const peMove = (rr() - 0.5) * 0.3 * pe - (spot - base.spot) * 0.5 * Math.max(0, 1 - Math.abs(m));
-    const tick = K >= 1000 ? 0.05 : 0.05;
+    const tick = 0.05;
     const mk = (type: "CE" | "PE", px: number, chg: number, oi: number, oic: number) => {
       const ltp = Math.max(Math.round(px / tick) * tick, tick);
       const prev = Math.max(ltp - chg, tick);
@@ -148,7 +157,9 @@ export function sampleChain(symbol: string, expiry?: string, now = new Date()): 
     };
     rows.push({ strike: K, CE: mk("CE", ce, ceMove, ceOI, ceChg), PE: mk("PE", pe, peMove, peOI, peChg) });
   }
-  const fut = round2(F * (1 + (r() - 0.5) * 0.0006));
+  // Only monthly expiries have a future of their own; weekly chains get their forward from parity.
+  const hasFuture = futuresExpiries(sym, now).includes(exp);
+  const fut = hasFuture ? round2(F * (1 + (r() - 0.5) * 0.0006)) : undefined;
   return {
     symbol: sym,
     isIndex,
@@ -167,13 +178,13 @@ export function sampleChain(symbol: string, expiry?: string, now = new Date()): 
 export function sampleFutures(symbol: string, now = new Date()): FuturesLadder {
   const sym = symbol.toUpperCase();
   const { spot, prevClose } = sampleSpot(sym, now);
-  const monthly = generateExpiries(sym === "NIFTY" ? "BANKNIFTY" : sym, now, 3); // last-Tuesday months
+  const monthly = futuresExpiries(sym, now);
   const r = rng(hash(sym + "fut" + dayKey(now)));
   const rr = rng(hash(sym + "fut" + bucketKey(now, 3)));
   const contracts: FuturesContract[] = monthly.map((e, i) => {
     const T = yearsToExpiry(e, now);
-    const ltp = round2(spot * Math.exp((RATE - 0.012) * T) * (1 + (r() - 0.5) * 0.0008));
-    const prev = round2(prevClose * Math.exp((RATE - 0.012) * (T + 1 / 365)));
+    const ltp = round2(spot * Math.exp(CARRY * T) * (1 + (r() - 0.5) * 0.0008));
+    const prev = round2(prevClose * Math.exp(CARRY * (T + 1 / 365)));
     const oi = Math.round((sym === "NIFTY" ? 1.4e7 : sym === "BANKNIFTY" ? 2.2e6 : 3e6) * [1, 0.18, 0.03][i] * (0.9 + 0.2 * r()));
     const oiChange = Math.round(oi * ((rr() - 0.45) * 0.08) * (i === 1 ? 3 : 1));
     return { symbol: sym, expiry: e, ltp, change: round2(ltp - prev), pctChange: round2(((ltp - prev) / prev) * 100), prevClose: prev, oi, oiChange, volume: Math.round(oi * (0.2 + 0.4 * rr())) };
@@ -249,4 +260,40 @@ export function sampleBanList(now = new Date()): BanListSnapshot {
 
 function round2(x: number) {
   return Math.round(x * 100) / 100;
+}
+
+/** Deterministic sample history: ~1 year of daily closes and 30-day IV, plus today's intraday points. */
+export function sampleHistory(symbol: string, now = new Date()) {
+  const sym = symbol.toUpperCase();
+  const { spot } = sampleSpot(sym, now);
+  const base = BASE_LEVELS[sym] ?? { spot: 1000, iv: 25, step: 10 };
+  const r = rng(hash(sym + "hist"));
+  const n = 252;
+  // Walk backwards from today's spot so the series ends at the current level.
+  const closes: number[] = [spot];
+  const ivs: number[] = [base.iv];
+  let iv = base.iv;
+  for (let i = 1; i < n; i++) {
+    const z = Math.sqrt(-2 * Math.log(Math.max(r(), 1e-12))) * Math.cos(2 * Math.PI * r());
+    iv = Math.max(base.iv * 0.55, iv + 0.08 * (base.iv - iv) + 0.9 * (r() - 0.5) * (base.iv / 10) + (z < -1.6 ? 1.5 : 0));
+    closes.push(closes[i - 1] / Math.exp(((iv / 100) / Math.sqrt(252)) * z));
+    ivs.push(iv);
+  }
+  closes.reverse(); ivs.reverse();
+  const daily: { date: string; spot: number; atmIv: number }[] = [];
+  const d = new Date(now.getTime());
+  const dates: string[] = [];
+  while (dates.length < n) {
+    const ist = new Date(d.getTime() + 5.5 * 3600_000);
+    if (ist.getUTCDay() !== 0 && ist.getUTCDay() !== 6) dates.push(ist.toISOString().slice(0, 10));
+    d.setTime(d.getTime() - 86400000);
+  }
+  dates.reverse();
+  for (let i = 0; i < n; i++) daily.push({ date: dates[i], spot: round2(closes[i]), atmIv: round2(ivs[i]) });
+  const intraday: { t: number; spot: number; pcr: number }[] = [];
+  for (let k = 72; k >= 0; k--) {
+    const t = new Date(now.getTime() - k * 5 * 60_000);
+    intraday.push({ t: t.getTime(), spot: sampleSpot(sym, t).spot, pcr: round2(1 + 0.15 * Math.sin(k / 9) + 0.05 * (r() - 0.5)) });
+  }
+  return { symbol: sym, daily, intraday };
 }

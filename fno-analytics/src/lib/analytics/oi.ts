@@ -18,7 +18,11 @@ export function pcr(chain: Chain) {
 }
 
 /** Max pain: settlement strike minimising total intrinsic payout to buyers. */
-export function maxPain(rows: ChainRow[]): { strike: number; pain: number; curve: { strike: number; pain: number }[] } {
+/**
+ * Max pain: the settlement strike that minimises total payout to option buyers. OI is in contracts,
+ * so pass the lot size to get the curve in rupees (the minimising strike does not depend on it).
+ */
+export function maxPain(rows: ChainRow[], lotSize = 1): { strike: number; pain: number; curve: { strike: number; pain: number }[] } {
   const strikes = rows.map((r) => r.strike);
   const curve = strikes.map((S) => {
     let pain = 0;
@@ -26,7 +30,7 @@ export function maxPain(rows: ChainRow[]): { strike: number; pain: number; curve
       if (r.CE) pain += r.CE.oi * Math.max(S - r.strike, 0);
       if (r.PE) pain += r.PE.oi * Math.max(r.strike - S, 0);
     }
-    return { strike: S, pain };
+    return { strike: S, pain: pain * lotSize };
   });
   let best = curve[0] ?? { strike: NaN, pain: Infinity };
   for (const c of curve) if (c.pain < best.pain) best = c;
@@ -65,10 +69,10 @@ export function oiChangeLeaders(rows: ChainRow[], n = 5) {
     .map((r) => ({ strike: r.strike, oiChange: r.PE!.oiChange, oi: r.PE!.oi }))
     .sort((a, b) => b.oiChange - a.oiChange);
   return {
-    ceAdded: ce.slice(0, n),
-    ceUnwound: [...ce].reverse().slice(0, n),
-    peAdded: pe.slice(0, n),
-    peUnwound: [...pe].reverse().slice(0, n),
+    ceAdded: ce.filter((x) => x.oiChange > 0).slice(0, n),
+    ceUnwound: ce.filter((x) => x.oiChange < 0).reverse().slice(0, n),
+    peAdded: pe.filter((x) => x.oiChange > 0).slice(0, n),
+    peUnwound: pe.filter((x) => x.oiChange < 0).reverse().slice(0, n),
   };
 }
 

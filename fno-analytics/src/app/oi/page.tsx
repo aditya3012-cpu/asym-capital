@@ -4,9 +4,12 @@ import clsx from "clsx";
 import { Area, AreaChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 import { useChain } from "@/hooks/useData";
 import { useStore } from "@/store/useStore";
-import { Empty, Metric, Panel, Tabs, tooltipStyle } from "@/components/ui";
+import { Empty, ErrorNote, Metric, PageLoading, Panel, Tabs, tooltipStyle } from "@/components/ui";
 import { OIBars, SimpleLine } from "@/components/chain/charts";
 import { atmStrike, maxPain, oiChangeLeaders, oiWalls, pcr } from "@/lib/analytics/oi";
+import { refPrice } from "@/lib/analytics/vol";
+import { strikeStep } from "@/lib/strategy/templates";
+import { GexPanel } from "@/components/oi/GexPanel";
 import { BUILDUP_COLORS, fmtCompact, fmtNum, fmtPct, signClass } from "@/lib/format";
 import type { Buildup } from "@/lib/types";
 
@@ -22,11 +25,11 @@ export default function OIPage() {
 
   const a = useMemo(() => {
     if (!chain) return undefined;
-    const ref = chain.futures ?? chain.spot;
+    const ref = refPrice(chain);
     const atm = atmStrike(chain.rows, ref);
     const idx = chain.rows.findIndex((r) => r.strike === atm);
     const near = chain.rows.slice(Math.max(0, idx - 15), idx + 16);
-    const mp = maxPain(chain.rows);
+    const mp = maxPain(chain.rows, chain.lotSize);
     const mpNear = mp.curve.filter((c) => Math.abs(c.strike - ref) < ref * 0.05);
     // buildup distribution by side
     const dist: Record<"CE" | "PE", Record<Buildup, { count: number; oi: number }>> = {
@@ -45,10 +48,10 @@ export default function OIPage() {
     return history.filter((h) => h.symbol === chain.symbol && h.expiry === chain.expiry);
   }, [history, chain]);
 
-  if (error) return <Empty>Could not load chain: {error}</Empty>;
-  if (!chain || !a) return <Empty>Loading…</Empty>;
+  if (error && !chain) return <ErrorNote detail={error} />;
+  if (!chain || !a) return <PageLoading label="Loading open interest…" />;
 
-  const strikesToTrack = watch.length ? watch : [a.atm - strikeStep(chain.rows), a.atm, a.atm + strikeStep(chain.rows)];
+  const strikesToTrack = watch.length ? watch : [a.atm - strikeStep(chain), a.atm, a.atm + strikeStep(chain)];
   const multi = hist.map((h) => {
     const row: Record<string, number> = { t: h.t, spot: h.spot, pcr: h.pcr, ce: h.totals.ce, pe: h.totals.pe };
     for (const k of strikesToTrack) {
@@ -67,8 +70,8 @@ export default function OIPage() {
       <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2">
         <Metric label="PCR (OI)" value={fmtNum(a.pcr.oi)} sub={`Today’s OI-chg PCR ${isFinite(a.pcr.change) ? fmtNum(a.pcr.change) : "–"} · vol ${fmtNum(a.pcr.vol)}`} tone={a.pcr.oi > 1.2 ? "up" : a.pcr.oi < 0.7 ? "down" : undefined} />
         <Metric label="Max pain" value={fmtNum(a.mp.strike, 0)} sub={`${fmtPct(((a.mp.strike - chain.spot) / chain.spot) * 100)} vs spot`} tone="accent" />
-        <Metric label="Call OI added" value={fmtCompact(chain.totals.ceOIChange)} sub={`Total ${fmtCompact(chain.totals.ceOI)}`} tone="down" />
-        <Metric label="Put OI added" value={fmtCompact(chain.totals.peOIChange)} sub={`Total ${fmtCompact(chain.totals.peOI)}`} tone="up" />
+        <Metric label="Call OI added" value={fmtCompact(chain.totals.ceOIChange)} sub={`Total ${fmtCompact(chain.totals.ceOI)} contracts`} hint="Open interest is in contracts (lots), as NSE reports it. Multiply by the lot size for units." tone="down" />
+        <Metric label="Put OI added" value={fmtCompact(chain.totals.peOIChange)} sub={`Total ${fmtCompact(chain.totals.peOI)} contracts`} tone="up" />
         <Metric label="Range from OI" value={`${a.walls.support[0]?.strike ?? "–"} – ${a.walls.resistance[0]?.strike ?? "–"}`} sub="Highest PE OI below · CE OI above" />
         <Metric label="OI read" value={bias.label} sub={bias.why} tone={bias.tone} />
       </div>
@@ -100,6 +103,10 @@ export default function OIPage() {
             </ResponsiveContainer>
           </div>
         </Panel>
+      </div>
+
+      <div className="grid grid-cols-12 gap-3">
+        <GexPanel chain={chain} strikes={a.near.map((r) => r.strike)} />
       </div>
 
       <div className="grid grid-cols-12 gap-3">
@@ -181,11 +188,6 @@ function LeaderTable({ title, rows, tone }: { title: string; rows: { strike: num
       </table>
     </div>
   );
-}
-
-function strikeStep(rows: { strike: number }[]) {
-  const ks = rows.map((r) => r.strike).sort((a, b) => a - b);
-  return ks.length > 1 ? ks[1] - ks[0] : 50;
 }
 
 function interpretBias(pcrOI: number, peChg: number, ceChg: number, mp: number, spot: number): { label: string; why: string; tone: "up" | "down" | "muted" } {

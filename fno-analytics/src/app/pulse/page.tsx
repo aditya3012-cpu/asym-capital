@@ -148,7 +148,7 @@ export default function PulsePage() {
 
 function IndexOptionCard({ chain, onOpen }: { chain: Chain; onOpen: () => void }) {
   const p = pcr(chain);
-  const mp = maxPain(chain.rows);
+  const mp = maxPain(chain.rows, chain.lotSize);
   const iv = atmIV(chain);
   const dte = daysToExpiry(chain.expiry);
   const em = expectedMove(chain.spot, iv, dte);

@@ -4,10 +4,10 @@ import clsx from "clsx";
 import { useRouter } from "next/navigation";
 import { useChain } from "@/hooks/useData";
 import { useStore } from "@/store/useStore";
-import { Empty, Metric, Panel, Tabs } from "@/components/ui";
+import { ErrorNote, Metric, PageLoading, Panel, Tabs } from "@/components/ui";
 import { OIBars, SmileChart, SimpleLine } from "@/components/chain/charts";
 import { atmStrike, maxPain, oiWalls, pcr } from "@/lib/analytics/oi";
-import { atmIV, expectedMove, ivSmile, skew25d, straddleCurve } from "@/lib/analytics/vol";
+import { atmIV, atmStraddle, expectedMove, ivSmile, refPrice, skewMetrics, straddleCurve } from "@/lib/analytics/vol";
 import { BUILDUP_COLORS, fmtCompact, fmtNum, fmtPct, signClass } from "@/lib/format";
 import { daysToExpiry } from "@/lib/pricing/black76";
 import { newLegId } from "@/lib/strategy/templates";
@@ -27,16 +27,16 @@ export default function ChainPage() {
 
   const a = useMemo(() => {
     if (!chain) return undefined;
-    const ref = chain.futures ?? chain.spot;
+    const ref = refPrice(chain);
     const atm = atmStrike(chain.rows, ref);
     const idx = chain.rows.findIndex((r) => r.strike === atm);
     const rows = chain.rows.slice(Math.max(0, idx - range), idx + range + 1);
-    const mp = maxPain(chain.rows);
-    return { atm, rows, mp, pcr: pcr(chain), walls: oiWalls(chain.rows, chain.spot), iv: atmIV(chain), smile: ivSmile(chain.rows, chain.spot), straddle: straddleCurve(rows), skew: skew25d(chain.rows), dte: daysToExpiry(chain.expiry) };
+    const mp = maxPain(chain.rows, chain.lotSize);
+    return { atm, ref, rows, mp, pcr: pcr(chain), walls: oiWalls(chain.rows, chain.spot), iv: atmIV(chain), smile: ivSmile(chain.rows, ref), straddle: straddleCurve(rows), sk: skewMetrics(chain), st: atmStraddle(chain), dte: daysToExpiry(chain.expiry, new Date(chain.asOf)) };
   }, [chain, range]);
 
-  if (error) return <Empty>Could not load chain: {error}</Empty>;
-  if (!chain || !a) return <Empty>Loading option chain…</Empty>;
+  if (error && !chain) return <ErrorNote detail={error} />;
+  if (!chain || !a) return <PageLoading label="Loading option chain…" />;
 
   const add = (q: OptionQuote, side: "BUY" | "SELL") => {
     addLeg({ id: newLegId(), instrument: q.type, side, strike: q.strike, expiry: q.expiry, lots: 1, price: q.ltp, iv: q.ivCalc ?? q.iv });
@@ -47,11 +47,11 @@ export default function ChainPage() {
   return (
     <div className="flex flex-col gap-3">
       <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-8 gap-2">
-        <Metric label="Spot / Fut" value={fmtNum(chain.spot)} sub={chain.futures ? `Fut ${fmtNum(chain.futures)} · basis ${fmtNum(chain.futures - chain.spot, 1)}` : undefined} />
+        <Metric label="Spot / Forward" value={fmtNum(chain.spot)} sub={`Fwd ${fmtNum(a.ref)} (${chain.forwardSource === "futures" ? "futures" : chain.forwardSource === "parity" ? "put-call parity" : "model"})`} hint="Forward for this expiry: the same-expiry futures price when one is listed, otherwise implied from put-call parity. IVs and Greeks are computed on it." />
         <Metric label="PCR (OI)" value={fmtNum(a.pcr.oi)} sub={`Vol PCR ${fmtNum(a.pcr.vol)}`} tone={a.pcr.oi > 1.2 ? "up" : a.pcr.oi < 0.7 ? "down" : undefined} />
         <Metric label="Max pain" value={fmtNum(a.mp.strike, 0)} sub={`${fmtPct(((a.mp.strike - chain.spot) / chain.spot) * 100)} from spot`} tone="accent" />
-        <Metric label="ATM IV" value={`${fmtNum(a.iv, 1)}%`} sub={`25Δ skew ${a.skew === null ? "–" : (a.skew > 0 ? "+" : "") + a.skew.toFixed(1)} pts`} />
-        <Metric label="Expected move" value={`±${fmtNum(em, 0)}`} sub={`1σ by expiry · ${fmtNum(chain.spot - em, 0)}–${fmtNum(chain.spot + em, 0)}`} />
+        <Metric label="ATM IV" value={`${fmtNum(a.iv, 1)}%`} sub={`25Δ RR ${a.sk.skew25 === null ? "–" : (a.sk.skew25 > 0 ? "+" : "") + a.sk.skew25.toFixed(1)} · fly ${a.sk.fly25 === null ? "–" : a.sk.fly25.toFixed(1)} pts`} hint="25Δ risk reversal = IV(25Δ put) − IV(25Δ call): positive means puts are richer. Fly = average wing IV − ATM IV." />
+        <Metric label="Expected move" value={`±${fmtNum(em, 0)}`} sub={a.st ? `straddle ${fmtNum(a.st.price, 0)} · 1σ ${fmtNum(chain.spot - em, 0)}–${fmtNum(chain.spot + em, 0)}` : `1σ by expiry · ${fmtNum(chain.spot - em, 0)}–${fmtNum(chain.spot + em, 0)}`} hint="1σ move to expiry from ATM IV. The ATM straddle price approximates the expected absolute move (≈ 0.8σ)." />
         <Metric label="Resistance (CE OI)" value={a.walls.resistance.map((w) => w.strike).join(" · ") || "–"} sub={a.walls.resistance[0] ? `${fmtCompact(a.walls.resistance[0].oi)} OI` : undefined} tone="down" />
         <Metric label="Support (PE OI)" value={a.walls.support.map((w) => w.strike).join(" · ") || "–"} sub={a.walls.support[0] ? `${fmtCompact(a.walls.support[0].oi)} OI` : undefined} tone="up" />
         <Metric label="Total OI chg" value={<span><span className="text-down">CE {fmtCompact(chain.totals.ceOIChange)}</span> <span className="text-up ml-1">PE {fmtCompact(chain.totals.peOIChange)}</span></span>} sub={`${a.dte.toFixed(1)} days to expiry`} />
@@ -104,7 +104,7 @@ export default function ChainPage() {
       </Panel>
 
       <Panel title="Charts" right={<Tabs value={chart} onChange={setChart} options={[{ value: "oi", label: "OI" }, { value: "oiChange", label: "OI change" }, { value: "volume", label: "Volume" }, { value: "smile", label: "IV smile" }, { value: "straddle", label: "Straddle" }]} />}>
-        {chart === "smile" ? <SmileChart points={a.smile.filter((p) => Math.abs(p.strike - chain.spot) < chain.spot * 0.08)} spot={chain.spot} /> :
+        {chart === "smile" ? <SmileChart points={a.smile.filter((p) => Math.abs(p.strike - a.ref) < a.ref * 0.08)} spot={a.ref} /> :
           chart === "straddle" ? <SimpleLine data={a.straddle} x="strike" series={[{ key: "straddle", name: "Straddle (CE+PE)", color: "#38bdf8" }, { key: "ce", name: "Call", color: "#ef4444" }, { key: "pe", name: "Put", color: "#22c55e" }]} yFmt={(v) => fmtNum(v, 0)} /> :
             <OIBars rows={a.rows} spot={chain.spot} field={chart} maxPain={a.mp.strike} />}
       </Panel>
