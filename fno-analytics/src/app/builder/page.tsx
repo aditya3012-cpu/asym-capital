@@ -10,6 +10,8 @@ import { GreeksChart } from "@/components/builder/GreeksChart";
 import { ScenarioHeatmap } from "@/components/builder/ScenarioHeatmap";
 import { ChargesCard } from "@/components/builder/ChargesCard";
 import { RiskWarnings } from "@/components/builder/RiskWarnings";
+import { AdjustmentsPanel } from "@/components/builder/AdjustmentsPanel";
+import { suggestAdjustments } from "@/lib/strategy/adjust";
 import { activeLegs, chartRangePct, computeMetrics, greeksCurve, horizonDays, legValueAt, payoffCurve, payoffTable, scenarioGrid } from "@/lib/strategy/payoff";
 import { describeLegs, fillLegFromChain, instantiateTemplate, newLegId, TEMPLATES, type View } from "@/lib/strategy/templates";
 import { optimize, type Objective } from "@/lib/strategy/optimizer";
@@ -54,6 +56,8 @@ export default function BuilderPage() {
   const [lossBudget, setLossBudget] = useState<number | undefined>();
   const [saveName, setSaveName] = useState("");
   const [toast, setToast] = useState<string>();
+  // Undo is offered only while the legs are exactly the ones the adjustment produced.
+  const [undo, setUndo] = useState<{ before: Leg[]; after: Leg[] }>();
 
   // Load a strategy shared via URL fragment (#s=…), once.
   useEffect(() => {
@@ -115,6 +119,11 @@ export default function BuilderPage() {
     const carry = chain.carry ?? whatIf.rate / 100;
     return strategyCharges(legs, chain.lotSize, (l) => legValueAt(l, chain.spot, now, 0, { ...whatIf, ivShift: 0 }, carry), { ...DEFAULT_CHARGE_RATES, brokeragePerOrder: brokerage });
   }, [chain, now, legs, whatIf, brokerage]);
+
+  const adjustments = useMemo(() => {
+    if (!chain || !now || !model?.live.length) return [];
+    return suggestAdjustments({ strategy: model.strategy, spot: model.spot, now, w: whatIf, isIndex: chain.isIndex, chain, chainFor, futures: fut?.contracts });
+  }, [chain, now, model, whatIf, chainFor, fut]);
 
   const opt = useMemo(() => {
     if (!chain || !now || tab !== "optimizer") return [];
@@ -182,6 +191,7 @@ export default function BuilderPage() {
         </Panel>
 
         <RiskWarnings items={warnings} />
+        <AdjustmentsPanel items={adjustments} onApply={(l) => { setUndo({ before: legs, after: l }); setLegs(l); setToast("Adjustment applied."); }} onUndo={undo && undo.after === legs ? () => { setLegs(undo.before); setUndo(undefined); } : undefined} />
 
         {metrics && (
           <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 xl:grid-cols-6 gap-2">

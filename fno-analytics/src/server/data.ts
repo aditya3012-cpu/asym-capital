@@ -1,18 +1,20 @@
 // Data facade: cache → live NSE → stale cache → sample. Every payload carries `source` and `asOf`.
-import type { BanListSnapshot, Chain, DataSource, FiiDiiSnapshot, FnoUniverse, FuturesLadder, IndicesSnapshot, TermStructure } from "@/lib/types";
+import type { BanListSnapshot, Chain, DataSource, FiiDiiSnapshot, FnoUniverse, FuturesLadder, IndicesSnapshot, ParticipantOiSnapshot, ExpiryCalendarSnapshot, TermStructure } from "@/lib/types";
 import { atmIV } from "@/lib/analytics/vol";
 import { maxPain, pcr } from "@/lib/analytics/oi";
 import { constantMaturityIv, realisedVol, termPoint } from "@/lib/analytics/term";
+import { buildupMatrix, expirySummaries } from "@/lib/analytics/expiries";
 import { ivRankPercentile } from "@/lib/analytics/vol";
 import { readHistory, recordObservation } from "./history";
 import { enrichChain } from "@/lib/analytics/enrich";
 import { expiryKey } from "@/lib/pricing/black76";
 import { classifyBuildup } from "@/lib/analytics/oi";
 import { cacheGet, cacheGetStale, cacheSet, TTL } from "./cache";
-import { fetchBanList, fetchChain, fetchExpiries, fetchFiiDii, fetchFnoUniverse, fetchFutures, fetchIndices, fetchLotSizes } from "./nse/adapters";
+import { fetchBanList, fetchParticipantOi, fetchChain, fetchExpiries, fetchFiiDii, fetchFnoUniverse, fetchFutures, fetchIndices, fetchLotSizes } from "./nse/adapters";
 import { nseLastError } from "./nse/client";
-import { sampleBanList, sampleChain, sampleExpiries, sampleFiiDii, sampleFutures, sampleHistory, sampleIndices, sampleUniverse } from "./sample/generate";
-import { setLiveLots } from "./contracts";
+import { sampleBanList, sampleParticipantOi, sampleChain, sampleExpiries, sampleFiiDii, sampleFutures, sampleHistory, sampleIndices, sampleUniverse } from "./sample/generate";
+import { INDEX_SYMBOLS, setLiveLots } from "./contracts";
+import { expiryCalendar } from "@/lib/analytics/calendar";
 
 const PROVIDER = process.env.DATA_PROVIDER ?? "nse"; // "nse" | "sample"
 const FORCE_SAMPLE = PROVIDER === "sample";
@@ -97,12 +99,7 @@ export async function getTerm(symbol: string): Promise<TermStructure & { iv30: n
   const key = `term:${sym}`;
   const hit = cacheGet<TermStructure & { iv30: number }>(key);
   if (hit) return hit.value;
-  const exps = (await getExpiries(sym)).expiries.slice(0, TERM_MAX_EXPIRIES);
-  const chains: Chain[] = [];
-  for (const e of exps) {
-    try { chains.push(await getChain(sym, e)); } catch { /* skip an expiry that fails */ }
-  }
-  if (!chains.length) throw new Error("no chains");
+  const chains = await getChainsAll(sym);
   const now = new Date();
   const points = chains.map((c) => termPoint(c, now)).filter((p) => p.days > 0 && isFinite(p.atmIv));
   const source: DataSource = chains.some((c) => c.source === "sample") ? "sample" : chains.every((c) => c.source === "live") ? "live" : "cache";
@@ -111,6 +108,34 @@ export async function getTerm(symbol: string): Promise<TermStructure & { iv30: n
   if (source === "live" && isFinite(iv30)) void recordObservation(sym, { t: now.getTime(), spot: chains[0].spot, atmIv30: iv30 }).catch(() => undefined);
   cacheSet(key, out, TTL.chain);
   return out;
+}
+
+/** The first TERM_MAX_EXPIRIES chains for a symbol, fetched one at a time (NSE throttles). */
+async function getChainsAll(sym: string): Promise<Chain[]> {
+  const exps = (await getExpiries(sym)).expiries.slice(0, TERM_MAX_EXPIRIES);
+  const chains: Chain[] = [];
+  for (const e of exps) {
+    try { chains.push(await getChain(sym, e)); } catch { /* skip an expiry that fails */ }
+  }
+  if (!chains.length) throw new Error("no chains");
+  return chains;
+}
+
+/** Positioning across expiries: per-expiry PCR / max pain / walls and a strike × expiry buildup grid. */
+export async function getOiExpiries(symbol: string) {
+  const sym = symbol.toUpperCase();
+  const key = `oiexp:${sym}`;
+  const hit = cacheGet<ReturnType<typeof buildOiExpiries>>(key);
+  if (hit) return hit.value;
+  const out = buildOiExpiries(sym, await getChainsAll(sym));
+  cacheSet(key, out, TTL.chain);
+  return out;
+}
+
+function buildOiExpiries(sym: string, chains: Chain[]) {
+  const now = new Date();
+  const source: DataSource = chains.some((c) => c.source === "sample") ? "sample" : chains.every((c) => c.source === "live") ? "live" : "cache";
+  return { symbol: sym, spot: chains[0].spot, asOf: now.toISOString(), source, summaries: expirySummaries(chains, now), matrix: buildupMatrix(chains) };
 }
 
 /** Stored history with IV rank/percentile and realised vol. Sample mode returns a synthetic year. */
@@ -201,4 +226,27 @@ export async function refreshLots(): Promise<{ count: number; source: DataSource
 
 export function providerInfo() {
   return { provider: PROVIDER, lastError: nseLastError() };
+}
+
+export async function getParticipantOi(): Promise<ParticipantOiSnapshot> {
+  return resolve("participants", TTL.participants, () => fetchParticipantOi(), () => sampleParticipantOi());
+}
+
+/** Upcoming expiries across the index underlyings, merged by date (stock options expire with the monthly). */
+export async function getExpiryCalendar(): Promise<ExpiryCalendarSnapshot> {
+  const hit = cacheGet<ExpiryCalendarSnapshot>("calendar");
+  if (hit) return hit.value;
+  const bySymbol: Record<string, string[]> = {};
+  let sample = false;
+  for (const sym of INDEX_SYMBOLS) {
+    try {
+      const e = await getExpiries(sym);
+      bySymbol[sym] = e.expiries;
+      if (e.source === "sample") sample = true;
+    } catch { /* skip */ }
+  }
+  const events = expiryCalendar(bySymbol, new Date(), 10);
+  const out: ExpiryCalendarSnapshot = { asOf: new Date().toISOString(), source: sample ? "sample" : "live", events };
+  cacheSet("calendar", out, TTL.calendar);
+  return out;
 }

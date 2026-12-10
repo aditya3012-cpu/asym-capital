@@ -1,8 +1,9 @@
 // Model-consistent sample data for when NSE is unreachable (sandbox, datacentre IP, market closed, bot check).
 // Everything is derived from Black-76 with a realistic smile, so Greeks/IV/payoffs behave like the real thing.
-import type { BanListSnapshot, Chain, ChainRow, FiiDiiSnapshot, FnoStock, FnoUniverse, FuturesContract, FuturesLadder, IndexQuote, IndicesSnapshot } from "@/lib/types";
+import type { BanListSnapshot, Chain, ChainRow, FiiDiiSnapshot, FnoStock, FnoUniverse, FuturesContract, FuturesLadder, IndexQuote, IndicesSnapshot, ParticipantOiSnapshot } from "@/lib/types";
 import { black76Price, yearsToExpiry } from "@/lib/pricing/black76";
 import { classifyBuildup } from "@/lib/analytics/oi";
+import { recentTradingDates, type ParticipantDay, type ParticipantRow } from "@/lib/analytics/participants";
 import { DEFAULT_LOTS, INDEX_SYMBOLS, SECTORS, generateExpiries, lotSizeFor } from "../contracts";
 import { sumTotals } from "../nse/adapters";
 
@@ -296,4 +297,33 @@ export function sampleHistory(symbol: string, now = new Date()) {
     intraday.push({ t: t.getTime(), spot: sampleSpot(sym, t).spot, pcr: round2(1 + 0.15 * Math.sin(k / 9) + 0.05 * (r() - 0.5)) });
   }
   return { symbol: sym, daily, intraday };
+}
+
+/** Plausible participant-wise OI (contracts) for two consecutive sessions. */
+export function sampleParticipantOi(now = new Date()): ParticipantOiSnapshot {
+  const dates = recentTradingDates(now, 2);
+  const day = (label: string): ParticipantDay => {
+    const r = rng(hash("part" + label));
+    const j = (x: number) => Math.round(x * (0.85 + 0.3 * r()));
+    // Typical shape: FIIs and clients hold most index futures; pros and FIIs write most index options.
+    const base: Record<ParticipantRow["participant"], number[]> = {
+      Client: [j(1.9e5), j(1.3e5), j(2.4e6), j(3.6e5), j(2.6e6), j(2.3e6), j(1.9e6), j(1.8e6), j(4.0e5), j(1.2e5), j(1.5e5), j(9.0e4)],
+      DII: [j(4.0e3), j(9.5e4), j(1.6e5), j(2.6e6), j(0), j(2.0e3), j(0), j(0), j(0), j(0), j(0), j(0)],
+      FII: [j(1.0e5), j(2.6e5), j(2.7e6), j(1.5e6), j(6.5e5), j(6.0e5), j(5.2e5), j(5.6e5), j(1.6e5), j(5.0e4), j(1.3e5), j(4.0e4)],
+      Pro: [j(9.0e4), j(7.0e4), j(5.5e5), j(1.6e6), j(1.4e6), j(1.5e6), j(2.2e6), j(2.0e6), j(2.0e5), j(1.0e5), j(4.0e5), j(1.4e5)],
+    };
+    const rows: ParticipantRow[] = (Object.keys(base) as ParticipantRow["participant"][]).map((participant) => {
+      const v = base[participant];
+      return { participant, futIdxLong: v[0], futIdxShort: v[1], futStkLong: v[2], futStkShort: v[3], optIdxCallLong: v[4], optIdxPutLong: v[5], optIdxCallShort: v[6], optIdxPutShort: v[7], optStkCallLong: v[8], optStkPutLong: v[9], optStkCallShort: v[10], optStkPutShort: v[11] };
+    });
+    // Every contract has a buyer and a seller: balance each long/short pair through the Client row.
+    const pairs: [keyof ParticipantRow, keyof ParticipantRow][] = [["futIdxLong", "futIdxShort"], ["futStkLong", "futStkShort"], ["optIdxCallLong", "optIdxCallShort"], ["optIdxPutLong", "optIdxPutShort"], ["optStkCallLong", "optStkCallShort"], ["optStkPutLong", "optStkPutShort"]];
+    const client = rows.find((x) => x.participant === "Client")!;
+    for (const [lk, sk] of pairs) {
+      const gap = rows.reduce((a, x) => a + (x[lk] as number) - (x[sk] as number), 0);
+      if (gap > 0) (client[sk] as number) += gap; else (client[lk] as number) -= gap;
+    }
+    return { date: label, rows };
+  };
+  return { asOf: now.toISOString(), source: "sample", today: day(dates[0].label), prev: day(dates[1].label) };
 }

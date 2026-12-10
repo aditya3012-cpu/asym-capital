@@ -5,6 +5,7 @@ import clsx from "clsx";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useStore } from "@/store/useStore";
 import { useChain, useSymbols } from "@/hooks/useData";
+import { AlertsControl } from "@/components/AlertsControl";
 import { fmtNum, fmtPct, fmtTime, signClass } from "@/lib/format";
 import { daysToExpiry } from "@/lib/pricing/black76";
 import { istClock, marketSession } from "@/lib/session";
@@ -17,6 +18,7 @@ const TABS = [
   { href: "/volatility", label: "Volatility", short: "Vol" },
   { href: "/futures", label: "Futures", short: "Futures" },
   { href: "/pulse", label: "Market Pulse", short: "Pulse" },
+  { href: "/backtest", label: "Backtest", short: "Backtest" },
 ];
 
 const FALLBACK_INDICES = ["NIFTY", "BANKNIFTY", "FINNIFTY", "MIDCPNIFTY", "NIFTYNXT50"];
@@ -120,6 +122,7 @@ function UnderlyingBar() {
         </div>
       )}
       <SourceBadge source={chain?.source} asOf={chain?.asOf} />
+      <AlertsControl chain={chain} />
       {error && !chain && <span className="chip bg-down/15 text-down" title={error}>ERROR</span>}
       <span className={clsx("w-2 h-2 rounded-full", loading ? "bg-accent animate-pulse" : "bg-transparent")} aria-hidden />
     </div>

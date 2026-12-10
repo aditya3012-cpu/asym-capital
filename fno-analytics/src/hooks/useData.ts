@@ -1,6 +1,7 @@
 "use client";
+import type { BuildupMatrix, ExpirySummary } from "@/lib/analytics/expiries";
 import { useCallback, useEffect, useRef, useState } from "react";
-import type { BanListSnapshot, Chain, FiiDiiSnapshot, FnoUniverse, FuturesLadder, IndicesSnapshot, TermStructure } from "@/lib/types";
+import type { BanListSnapshot, Chain, FiiDiiSnapshot, FnoUniverse, FuturesLadder, IndicesSnapshot, ParticipantOiSnapshot, ExpiryCalendarSnapshot, TermStructure } from "@/lib/types";
 import type { DailyPoint, IntradayPoint } from "@/server/history";
 import { useStore } from "@/store/useStore";
 
@@ -102,6 +103,23 @@ export function useFutures(symbol: string) {
 }
 export function useTerm(symbol: string) {
   return usePoll<TermStructure & { iv30: number }>(`/api/term?symbol=${encodeURIComponent(symbol)}`, 60_000);
+}
+export function useParticipantOi() {
+  return usePoll<ParticipantOiSnapshot>("/api/participants", 30 * 60_000);
+}
+export function useExpiryCalendar() {
+  return usePoll<ExpiryCalendarSnapshot>("/api/calendar", 30 * 60_000);
+}
+export interface OiExpiriesPayload {
+  symbol: string;
+  spot: number;
+  asOf: string;
+  source: TermStructure["source"];
+  summaries: ExpirySummary[];
+  matrix: BuildupMatrix;
+}
+export function useOiExpiries(symbol: string) {
+  return usePoll<OiExpiriesPayload>(`/api/oi-expiries?symbol=${encodeURIComponent(symbol)}`, 60_000);
 }
 export interface HistoryPayload {
   symbol: string;

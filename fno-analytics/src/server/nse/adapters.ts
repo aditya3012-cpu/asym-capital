@@ -1,5 +1,6 @@
 // Adapters: NSE JSON → app schema. Defensive parsing because NSE changes shapes without notice.
-import type { BanListSnapshot, Chain, ChainRow, FiiDiiRow, FiiDiiSnapshot, FnoStock, FnoUniverse, FuturesContract, FuturesLadder, IndexQuote, IndicesSnapshot, OptionQuote } from "@/lib/types";
+import { parseParticipantCsv, recentTradingDates, type ParticipantDay } from "@/lib/analytics/participants";
+import type { BanListSnapshot, Chain, ChainRow, FiiDiiRow, FiiDiiSnapshot, FnoStock, FnoUniverse, FuturesContract, FuturesLadder, IndexQuote, IndicesSnapshot, OptionQuote, ParticipantOiSnapshot } from "@/lib/types";
 import { nseGet, nseGetText } from "./client";
 import { INDEX_SYMBOLS, lotSizeFor } from "../contracts";
 
@@ -220,4 +221,21 @@ export async function fetchLotSizes(): Promise<Record<string, number>> {
     if (sym && isFinite(lot) && lot > 0) out[sym.toUpperCase()] = lot;
   }
   return out;
+}
+
+/**
+ * Participant-wise OI CSVs from NSE Clearing. Published after the close, so walk back over recent
+ * weekdays until two files are found (latest and previous trading day).
+ */
+export async function fetchParticipantOi(now = new Date()): Promise<ParticipantOiSnapshot> {
+  const days: ParticipantDay[] = [];
+  for (const d of recentTradingDates(now, 8)) {
+    if (days.length === 2) break;
+    try {
+      const text = await nseGetText(`https://nsearchives.nseindia.com/content/nsccl/fao_participant_oi_${d.file}.csv`);
+      days.push(parseParticipantCsv(text, d.label));
+    } catch { /* not published (holiday or before the close): try the previous weekday */ }
+  }
+  if (!days.length) throw new Error("participant OI unavailable");
+  return { asOf: new Date().toISOString(), source: "live", today: days[0], prev: days[1] };
 }

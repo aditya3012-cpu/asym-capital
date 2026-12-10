@@ -1,5 +1,5 @@
 "use client";
-import { useMemo, useState } from "react";
+import { Fragment, useMemo, useState } from "react";
 import clsx from "clsx";
 import { useRouter } from "next/navigation";
 import { useChain } from "@/hooks/useData";
@@ -14,6 +14,9 @@ import { newLegId } from "@/lib/strategy/templates";
 import type { OptionQuote } from "@/lib/types";
 
 type Cols = "basic" | "greeks" | "full";
+
+/** Cells per side: 6 basic, +4 Greeks, +4 for bid/ask and intrinsic/time value. */
+const colCount = (c: Cols) => (c === "basic" ? 6 : c === "greeks" ? 10 : 14);
 
 export default function ChainPage() {
   const { data: chain, error } = useChain();
@@ -68,9 +71,9 @@ export default function ChainPage() {
           <table className="tbl text-[11.5px]">
             <thead>
               <tr>
-                <th className="!text-center" colSpan={cols === "basic" ? 6 : cols === "greeks" ? 8 : 10}>CALLS</th>
+                <th className="!text-center" colSpan={colCount(cols)}>CALLS</th>
                 <th className="!text-center">Strike</th>
-                <th className="!text-center" colSpan={cols === "basic" ? 6 : cols === "greeks" ? 8 : 10}>PUTS</th>
+                <th className="!text-center" colSpan={colCount(cols)}>PUTS</th>
               </tr>
               <tr>
                 {headCells(cols, "CE")}
@@ -79,17 +82,31 @@ export default function ChainPage() {
               </tr>
             </thead>
             <tbody>
-              {a.rows.map((r) => {
+              {a.rows.map((r, i) => {
                 const isAtm = r.strike === a.atm;
+                const prev = a.rows[i - 1];
+                const spotHere = prev && prev.strike < chain.spot && r.strike >= chain.spot;
                 return (
-                  <tr key={r.strike} className={clsx(isAtm && "bg-panel2", watch.includes(r.strike) && "outline outline-1 outline-accent/40")}>
-                    {cells(r.CE, cols, r.strike < chain.spot, maxOI, add, "CE")}
+                  <Fragment key={r.strike}>
+                  {spotHere && (
+                    <tr aria-label={`Spot ${fmtNum(chain.spot)}`}>
+                      <td colSpan={colCount(cols) * 2 + 1} className="!p-0">
+                        <div className="relative h-[14px] flex items-center justify-center">
+                          <div className="absolute inset-x-0 top-1/2 border-t border-dashed border-accent/60" />
+                          <span className="relative px-2 text-[10px] mono text-accent bg-panel">Spot {fmtNum(chain.spot)}</span>
+                        </div>
+                      </td>
+                    </tr>
+                  )}
+                  <tr className={clsx(isAtm && "bg-panel2", watch.includes(r.strike) && "outline outline-1 outline-accent/40")}>
+                    {cells(r.CE, cols, r.strike < chain.spot, maxOI, add, "CE", chain.spot)}
                     <td className="!text-center mono font-semibold cursor-pointer select-none" onClick={() => toggleWatch(r.strike)} title="Toggle in multi-strike OI">
                       <span className={clsx(isAtm && "text-accent")}>{r.strike}</span>
                       {r.CE?.buildup && r.PE?.buildup && <div className="text-[9px] text-muted">{isAtm ? "ATM" : ""}</div>}
                     </td>
-                    {cells(r.PE, cols, r.strike > chain.spot, maxOI, add, "PE")}
+                    {cells(r.PE, cols, r.strike > chain.spot, maxOI, add, "PE", chain.spot)}
                   </tr>
+                  </Fragment>
                 );
               })}
             </tbody>
@@ -115,15 +132,17 @@ export default function ChainPage() {
 function headCells(cols: Cols, side: "CE" | "PE") {
   const basic = ["OI", "OI chg", "Vol", "IV", "LTP", "Chg%"];
   const greeks = ["Δ", "Γ", "Θ", "V"];
-  const full = ["Bid", "Ask"];
+  const full = ["Bid", "Ask", "Intr", "Time"];
   let list = side === "CE" ? [...basic] : [...basic].reverse();
   if (cols !== "basic") list = side === "CE" ? [...greeks, ...list] : [...list, ...greeks.slice().reverse()];
   if (cols === "full") list = side === "CE" ? [...full, ...list] : [...list, ...full.slice().reverse()];
   return list.map((h, i) => <th key={side + h + i} className={side === "CE" ? "!text-right" : "!text-left"}>{h}</th>);
 }
 
-function cells(q: OptionQuote | undefined, cols: Cols, itm: boolean, maxOI: number, add: (q: OptionQuote, side: "BUY" | "SELL") => void, side: "CE" | "PE") {
-  if (!q) return Array.from({ length: cols === "basic" ? 6 : cols === "greeks" ? 10 : 12 }, (_, i) => <td key={i} />);
+function cells(q: OptionQuote | undefined, cols: Cols, itm: boolean, maxOI: number, add: (q: OptionQuote, side: "BUY" | "SELL") => void, side: "CE" | "PE", spot: number) {
+  if (!q) return Array.from({ length: colCount(cols) }, (_, i) => <td key={i} />);
+  const intrinsic = Math.max(side === "CE" ? spot - q.strike : q.strike - spot, 0);
+  const timeValue = q.ltp - intrinsic;
   const bg = itm ? "bg-[#1a2234]" : "";
   const align = side === "CE" ? "text-right" : "!text-left";
   const oiBar = (v: number, color: string) => (
@@ -156,6 +175,8 @@ function cells(q: OptionQuote | undefined, cols: Cols, itm: boolean, maxOI: numb
   const full = [
     <td key="b" className={clsx(bg, align, "mono text-muted")}>{fmtNum(q.bid)}</td>,
     <td key="a" className={clsx(bg, align, "mono text-muted")}>{fmtNum(q.ask)}</td>,
+    <td key="in" className={clsx(bg, align, "mono")} title="Intrinsic value against spot">{fmtNum(intrinsic)}</td>,
+    <td key="tv" className={clsx(bg, align, "mono", timeValue < 0 && "text-warn")} title={timeValue < 0 ? "Trades below intrinsic: stale print or deep ITM European discount" : "Time value = LTP − intrinsic"}>{fmtNum(timeValue)}</td>,
   ];
   let list = side === "CE" ? items : items.slice().reverse();
   if (cols !== "basic") list = side === "CE" ? [...greeks, ...list] : [...list, ...greeks.slice().reverse()];

@@ -10,6 +10,7 @@ import { atmStrike, maxPain, oiChangeLeaders, oiWalls, pcr } from "@/lib/analyti
 import { refPrice } from "@/lib/analytics/vol";
 import { strikeStep } from "@/lib/strategy/templates";
 import { GexPanel } from "@/components/oi/GexPanel";
+import { ExpiryPanels } from "@/components/oi/ExpiryPanels";
 import { BUILDUP_COLORS, fmtCompact, fmtNum, fmtPct, signClass } from "@/lib/format";
 import type { Buildup } from "@/lib/types";
 
@@ -108,6 +109,8 @@ export default function OIPage() {
       <div className="grid grid-cols-12 gap-3">
         <GexPanel chain={chain} strikes={a.near.map((r) => r.strike)} />
       </div>
+
+      <ExpiryPanels symbol={chain.symbol} />
 
       <div className="grid grid-cols-12 gap-3">
         <Panel className="col-span-12 lg:col-span-6" title="Option buildup (strikes near ATM)">

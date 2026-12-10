@@ -192,3 +192,17 @@ export interface HistoryPoint {
   peOI?: number;
   maxPain?: number;
 }
+
+/** Participant-wise OI (NSE Clearing, end of day): latest day plus the previous one for changes. */
+export interface ParticipantOiSnapshot {
+  asOf: string;
+  source: DataSource;
+  today: import("./analytics/participants").ParticipantDay;
+  prev?: import("./analytics/participants").ParticipantDay;
+}
+
+export interface ExpiryCalendarSnapshot {
+  asOf: string;
+  source: DataSource;
+  events: import("./analytics/calendar").ExpiryEvent[];
+}

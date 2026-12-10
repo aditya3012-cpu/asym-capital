@@ -6,6 +6,8 @@ import { useBanList, useFiiDii, useIndices, usePoll, useUniverse } from "@/hooks
 import { useStore } from "@/store/useStore";
 import { Empty, Metric, Panel, tooltipStyle } from "@/components/ui";
 import { SourceBadge } from "@/components/Shell";
+import { ParticipantPanel } from "@/components/pulse/ParticipantPanel";
+import { ExpiryCalendar } from "@/components/pulse/ExpiryCalendar";
 import { maxPain, pcr } from "@/lib/analytics/oi";
 import { atmIV, expectedMove } from "@/lib/analytics/vol";
 import { daysToExpiry } from "@/lib/pricing/black76";
@@ -141,6 +143,11 @@ export default function PulsePage() {
           <div className="text-[11px] text-muted">New positions are not allowed in banned stocks; only reducing existing positions is permitted.</div>
           <SectorHeat />
         </Panel>
+      </div>
+
+      <div className="grid grid-cols-12 gap-3">
+        <ParticipantPanel className="col-span-12 lg:col-span-8" />
+        <ExpiryCalendar className="col-span-12 lg:col-span-4" />
       </div>
     </div>
   );

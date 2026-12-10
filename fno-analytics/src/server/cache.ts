@@ -52,4 +52,6 @@ export const TTL = {
   fiidii: 10 * 60_000,
   lots: 24 * 3600_000,
   banlist: 60 * 60_000,
+  participants: 60 * 60_000,
+  calendar: 30 * 60_000,
 };
