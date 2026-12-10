@@ -43,3 +43,10 @@ next-env.d.ts
 
 # local history store (IV/realised series)
 /.data/
+
+# desktop app build output
+/desktop/node_modules/
+/desktop/server/
+/desktop/dist/
+# icon and entitlements (the repo root ignores build/ folders)
+!/desktop/build/

@@ -12,6 +12,8 @@ const eslintConfig = defineConfig([
     "out/**",
     "build/**",
     "next-env.d.ts",
+    // Electron wrapper: CommonJS, built and checked separately.
+    "desktop/**",
   ]),
 ]);
 

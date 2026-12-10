@@ -79,6 +79,10 @@ npm run check        # typecheck + lint + unit tests
 
 The vitest suite (`tests/`) checks the pricing engine against textbook values (Hull, Haug), every Greek against finite differences, IV round-trips, payoff extremes for standard structures, margin and charge rules, forward inference, smile and GEX analytics, term structure, the history store, share links and CSV formula-injection guards, per-expiry OI summaries and the buildup matrix, the participant-OI parser and IST session dates, the expiry calendar, adjustment rules (wing, hedge, roll, exits), alert evaluation and storage sanitising, and the backtester (constant-spot straddle keeps the credit less charges, no overlapping trades, settlement on or after expiry, take-profit and stop exits).
 
+## Mac app
+
+`desktop/` packages the terminal as a double-click macOS app (universal: Apple-chip and Intel, macOS 12+). The app runs its own copy of the server on the Mac and fetches NSE data over that Mac's connection. On a Mac, double-click `desktop/Build Mac App.command` (or run `npm run dist:mac` in `desktop/`) to get a `.dmg` to share. [desktop/README.md](desktop/README.md) covers signing and notarization, and [desktop/INSTALL-MAC.md](desktop/INSTALL-MAC.md) is the guide for the people you send it to.
+
 ## Deploy
 
 ```bash

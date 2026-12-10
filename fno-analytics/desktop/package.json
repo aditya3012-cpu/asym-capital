@@ -1,0 +1,87 @@
+{
+  "name": "fno-research-terminal-desktop",
+  "productName": "F&O Research Terminal",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Desktop (macOS) wrapper for the F&O Research Terminal: runs the app's server locally and shows it in its own window.",
+  "main": "main.js",
+  "scripts": {
+    "prepare-server": "node scripts/prepare-server.mjs",
+    "icon": "python3 -I scripts/make-icns.py build/icon.png build/icon.icns",
+    "start": "npm run prepare-server && electron .",
+    "dist:mac": "npm run prepare-server && node scripts/build-mac.mjs"
+  },
+  "devDependencies": {
+    "electron": "45.7.0",
+    "electron-builder": "26.18.0"
+  },
+  "build": {
+    "appId": "in.familyoffice.fno-research-terminal",
+    "productName": "F&O Research Terminal",
+    "copyright": "Research and analysis only. Not investment advice.",
+    "directories": {
+      "output": "dist",
+      "buildResources": "build"
+    },
+    "files": [
+      "main.js",
+      "loading.html",
+      "package.json"
+    ],
+    "asar": true,
+    "mac": {
+      "category": "public.app-category.finance",
+      "icon": "build/icon.icns",
+      "target": [
+        {
+          "target": "dmg",
+          "arch": [
+            "universal"
+          ]
+        },
+        {
+          "target": "zip",
+          "arch": [
+            "universal"
+          ]
+        }
+      ],
+      "minimumSystemVersion": "12.0",
+      "darkModeSupport": true,
+      "hardenedRuntime": true,
+      "entitlements": "build/entitlements.mac.plist",
+      "entitlementsInherit": "build/entitlements.mac.plist",
+      "extendInfo": {
+        "NSHumanReadableCopyright": "Research and analysis only. Not investment advice."
+      },
+      "artifactName": "FnO-Research-Terminal-${version}-mac.${ext}"
+    },
+    "linux": {
+      "target": "dir"
+    },
+    "electronLanguages": [
+      "en"
+    ],
+    "dmg": {
+      "title": "F&O Research Terminal",
+      "artifactName": "FnO-Research-Terminal-${version}.${ext}",
+      "contents": [
+        {
+          "x": 150,
+          "y": 190
+        },
+        {
+          "x": 410,
+          "y": 190,
+          "type": "link",
+          "path": "/Applications"
+        }
+      ],
+      "window": {
+        "width": 560,
+        "height": 380
+      }
+    },
+    "afterPack": "scripts/after-pack.cjs"
+  }
+}
