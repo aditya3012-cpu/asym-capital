@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'" />
+  <title>F&amp;O Research Terminal</title>
+  <style>
+    html, body { height: 100%; margin: 0; }
+    body {
+      display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 18px;
+      background: radial-gradient(1200px 600px at 10% -10%, #0f1b2d 0%, transparent 60%), #0a0e15;
+      color: #e2e8f0; font: 14px -apple-system, BlinkMacSystemFont, "Helvetica Neue", sans-serif;
+      -webkit-user-select: none; cursor: default;
+    }
+    h1 { margin: 0; font-size: 20px; font-weight: 600; letter-spacing: -0.01em; }
+    h1 span { color: #38bdf8; }
+    p { margin: 0; color: #94a3b8; font-size: 13px; }
+    .bar { width: 220px; height: 3px; border-radius: 3px; background: #1c2536; overflow: hidden; }
+    .bar::after { content: ""; display: block; width: 40%; height: 100%; border-radius: 3px; background: #38bdf8; animation: slide 1.1s ease-in-out infinite; }
+    @keyframes slide { from { transform: translateX(-100%); } to { transform: translateX(250%); } }
+    @media (prefers-reduced-motion: reduce) { .bar::after { animation: none; width: 100%; opacity: .5; } }
+  </style>
+</head>
+<body>
+  <h1><span>F&amp;O</span> Research Terminal</h1>
+  <div class="bar" role="progressbar" aria-label="Starting"></div>
+  <p>Starting the analytics engine…</p>
+</body>
+</html>
